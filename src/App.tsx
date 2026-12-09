@@ -1,9 +1,19 @@
 // @ts-nocheck
 import React, { useState, useEffect, useRef } from 'react';
 import { initializeApp } from 'firebase/app';
-import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut } from 'firebase/auth';
+import {
+  getAuth,
+  signInWithPopup,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signOut,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  updateProfile,
+  sendPasswordResetEmail
+} from 'firebase/auth';
 import { getFirestore, collection, addDoc, getDocs, onSnapshot, query, orderBy, serverTimestamp, doc, deleteDoc, updateDoc, setDoc, increment, arrayUnion, arrayRemove } from 'firebase/firestore';
-import { Send, LogOut, Paperclip, Search, CheckCheck, FileText, ArrowLeft, Download, ChevronDown, Trash2, Edit2, Share2, X, Users, User, CheckSquare, Square, MessageSquare, Edit3, Camera, Plus, MoreVertical, Eye, Smartphone, Star, Copy, Bell, BellOff, Volume2, VolumeX, Pin, UserPlus, UserMinus, Mail, Link2, ShieldAlert, Loader2 } from 'lucide-react';
+import { Send, LogOut, Paperclip, Search, CheckCheck, FileText, ArrowLeft, Download, ChevronDown, Trash2, Edit2, Share2, X, Users, User, CheckSquare, Square, MessageSquare, Edit3, Camera, Plus, MoreVertical, Eye, EyeOff, Lock, Smartphone, Star, Copy, Bell, BellOff, Volume2, VolumeX, Pin, UserPlus, UserMinus, Mail, Link2, ShieldAlert, Loader2 } from 'lucide-react';
 
 // ==========================================
 // 1. TEMPEL FIREBASE CONFIG ANDA DI SINI
@@ -27,7 +37,7 @@ const CLOUDINARY_UPLOAD_PRESET = 'Newwaweb';
 const ADMIN_EMAIL = 'buyerfood24@gmail.com'; 
 
 // Opsional: Jika Anda mengunggah file gambar logo MD Chat ke Cloudinary atau folder public,
-// Anda bisa menempelkan URL-nya di dalam tanda kutip di bawah ini. Jika dikosongkan, sistem,
+// Anda bisa menempelkan URL-nya di dalam tanda kutip di bawah ini. Jika dikosongkan, sistem
 // otomatis memakai replika SVG Neon MD Chat berkualitas tinggi di bawahnya.
 const CUSTOM_LOGO_IMAGE_URL = 'https://res.cloudinary.com/m8cnadmw/image/upload/v1794388145/khqdyezi9qhiiedndlg7.jpg';
 
@@ -72,9 +82,24 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
 
+const getSafeName = (u) => u?.displayName || u?.email?.split('@')[0] || 'Pengguna';
+const getSafePhoto = (u) =>
+  u?.photoURL ||
+  `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(getSafeName(u))}&backgroundColor=1e293b`;
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [contacts, setContacts] = useState([]);
+
+  // State Login Email/Password (support iframe Merch Hub)
+  const [authMode, setAuthMode] = useState('login'); // 'login' | 'register'
+  const [authName, setAuthName] = useState('');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [showAuthPassword, setShowAuthPassword] = useState(false);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [authNotice, setAuthNotice] = useState('');
   
   const [chatRooms, setChatRooms] = useState([]);
   const [activeGroup, setActiveGroup] = useState(null);
@@ -419,8 +444,14 @@ export default function App() {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
       if (currentUser) {
+        const safeName = getSafeName(currentUser);
+        const safePhoto = getSafePhoto(currentUser);
         await setDoc(doc(db, 'users', currentUser.uid), {
-          uid: currentUser.uid, email: currentUser.email, name: currentUser.displayName, photo: currentUser.photoURL, lastSeen: serverTimestamp()
+          uid: currentUser.uid,
+          email: currentUser.email || '',
+          name: safeName,
+          photo: safePhoto,
+          lastSeen: serverTimestamp()
         }, { merge: true });
 
         const pendingJoinId = localStorage.getItem('mdchat_pending_join');
@@ -715,7 +746,7 @@ export default function App() {
 
     const subject = encodeURIComponent(`Undangan Bergabung ke Grup "${activeGroup.displayName}" - MD Chat`);
     const body = encodeURIComponent(
-      `Halo,\n\n${user.displayName} mengundang Anda untuk bergabung ke ruang percakapan grup "${activeGroup.displayName}" di aplikasi MD Chat.\n\nKlik tautan di bawah ini untuk langsung bergabung:\n${joinLink}\n\nSalam,\nTim MD Chat`
+      `Halo,\n\n${getSafeName(user)} mengundang Anda untuk bergabung ke ruang percakapan grup "${activeGroup.displayName}" di aplikasi MD Chat.\n\nKlik tautan di bawah ini untuk langsung bergabung:\n${joinLink}\n\nSalam,\nTim MD Chat`
     );
     window.open(`mailto:${targetEmail}?subject=${subject}&body=${body}`, '_blank');
     setInviteEmail('');
@@ -748,8 +779,92 @@ export default function App() {
     }
   };
 
+  const mapAuthError = (err) => {
+    const code = err?.code || '';
+    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+      return 'Email atau password salah. Jika akun Anda biasa login dengan Gmail, klik "Atur / Lupa Password?" di bawah.';
+    }
+    if (code === 'auth/email-already-in-use') {
+      return 'Email ini sudah terdaftar. Silakan masuk atau gunakan "Atur / Lupa Password?".';
+    }
+    if (code === 'auth/weak-password') {
+      return 'Password minimal 6 karakter.';
+    }
+    if (code === 'auth/invalid-email') {
+      return 'Format alamat email tidak valid.';
+    }
+    if (code === 'auth/operation-not-allowed') {
+      return 'Login Email/Password belum diaktifkan di Firebase Console (Authentication -> Sign-in method).';
+    }
+    if (code === 'auth/too-many-requests') {
+      return 'Terlalu banyak percobaan gagal. Coba lagi beberapa saat.';
+    }
+    return err?.message || 'Gagal masuk. Periksa koneksi Anda.';
+  };
+
+  const handleEmailAuthSubmit = async (e) => {
+    e.preventDefault();
+    setAuthError('');
+    setAuthNotice('');
+    const email = authEmail.trim();
+    if (!email || !authPassword) {
+      setAuthError('Masukkan email dan password Anda.');
+      return;
+    }
+    setAuthLoading(true);
+    try {
+      if (authMode === 'register') {
+        const cleanName = authName.trim() || email.split('@')[0];
+        const cred = await createUserWithEmailAndPassword(auth, email, authPassword);
+        const photoUrl = `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(cleanName)}&backgroundColor=1e293b`;
+        await updateProfile(cred.user, { displayName: cleanName, photoURL: photoUrl });
+        await setDoc(doc(db, 'users', cred.user.uid), {
+          uid: cred.user.uid,
+          email: cred.user.email,
+          name: cleanName,
+          photo: photoUrl,
+          lastSeen: serverTimestamp()
+        }, { merge: true });
+      } else {
+        await signInWithEmailAndPassword(auth, email, authPassword);
+      }
+    } catch (error) {
+      setAuthError(mapAuthError(error));
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handlePasswordReset = async () => {
+    setAuthError('');
+    setAuthNotice('');
+    const email = authEmail.trim();
+    if (!email) {
+      setAuthError('Ketik alamat email Anda terlebih dahulu di kolom Email, lalu klik Atur / Lupa Password.');
+      return;
+    }
+    setAuthLoading(true);
+    try {
+      await sendPasswordResetEmail(auth, email);
+      setAuthNotice(`Link pengaturan password telah dikirim ke ${email}. Cek Inbox atau folder Spam.`);
+    } catch (error) {
+      setAuthError(mapAuthError(error));
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
   const handleLogin = async () => {
-    try { await signInWithPopup(auth, new GoogleAuthProvider()); } catch (error) { console.error("Error login:", error); }
+    setAuthError('');
+    setAuthNotice('');
+    try {
+      await signInWithPopup(auth, new GoogleAuthProvider());
+    } catch (error) {
+      console.error("Error login:", error);
+      if (window.self !== window.top) {
+        setAuthError('Login Google diblokir oleh browser di dalam iframe. Silakan masuk menggunakan Email & Password di atas.');
+      }
+    }
   };
 
   const submitNewGroup = async () => {
@@ -769,11 +884,12 @@ export default function App() {
     if (existingRoom) { 
        setActiveGroup(existingRoom); 
     } else {
+      const myName = getSafeName(user);
       const newRoom = await addDoc(collection(db, 'chatRooms'), {
         name: `Private`, type: 'private',
         createdAt: serverTimestamp(), lastMessageTime: serverTimestamp(), createdBy: user.uid, 
         participants: [user.uid, targetUser.uid], 
-        participantNames: [user.displayName, targetUser.name],
+        participantNames: [myName, targetUser.name],
         unreadCount: {}, pinnedBy: [], mutedBy: []
       });
       setActiveGroup({ id: newRoom.id, name: 'Private', displayName: targetUser.name, avatar: targetUser.photo, displayAvatar: targetUser.photo, type: 'private', participants: [user.uid, targetUser.uid] });
@@ -816,6 +932,9 @@ export default function App() {
     setNewMessage('');
     if (textareaRef.current) textareaRef.current.style.height = 'auto';
 
+    const myName = getSafeName(user);
+    const myPhoto = getSafePhoto(user);
+
     if (editingMessage) {
       const editId = editingMessage.id;
       setEditingMessage(null);
@@ -828,13 +947,13 @@ export default function App() {
       }
     } else {
       await addDoc(collection(db, `messages_${activeGroup.id}`), {
-        text: msgText, uid: user.uid, senderName: user.displayName, senderAvatar: user.photoURL, timestamp: serverTimestamp(), isEdited: false, isPinned: false, deletedFor: []
+        text: msgText, uid: user.uid, senderName: myName, senderAvatar: myPhoto, timestamp: serverTimestamp(), isEdited: false, isPinned: false, deletedFor: []
       });
       
       const updateData = {
         lastMessage: msgText.substring(0, 35) + (msgText.length > 35 ? '...' : ''),
         lastSenderId: user.uid,
-        lastSenderName: user.displayName,
+        lastSenderName: myName,
         lastMessageTime: serverTimestamp()
       };
       const targetUids = activeGroup.type === 'group'
@@ -869,19 +988,22 @@ export default function App() {
     formData.append('file', fileToSend);
     formData.append('upload_preset', CLOUDINARY_UPLOAD_PRESET);
 
+    const myName = getSafeName(user);
+    const myPhoto = getSafePhoto(user);
+
     try {
       const response = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/${isImage ? 'image' : 'raw'}/upload`, { method: 'POST', body: formData });
       const data = await response.json();
       if (data.secure_url) {
         await addDoc(collection(db, `messages_${activeGroup.id}`), {
-          text: captionToSend || '', fileData: data.secure_url, fileName: fileToSend.name || 'Lampiran', isImage: isImage, uid: user.uid, senderName: user.displayName, senderAvatar: user.photoURL, timestamp: serverTimestamp(), isPinned: false, deletedFor: []
+          text: captionToSend || '', fileData: data.secure_url, fileName: fileToSend.name || 'Lampiran', isImage: isImage, uid: user.uid, senderName: myName, senderAvatar: myPhoto, timestamp: serverTimestamp(), isPinned: false, deletedFor: []
         });
         
         const previewLabel = captionToSend ? captionToSend.substring(0, 35) : `📎 ${fileToSend.name}`;
         const updateData = {
           lastMessage: previewLabel,
           lastSenderId: user.uid,
-          lastSenderName: user.displayName,
+          lastSenderName: myName,
           lastMessageTime: serverTimestamp()
         };
         const targetUids = activeGroup.type === 'group'
@@ -937,6 +1059,8 @@ export default function App() {
   const executeInternalForward = async () => {
     if (!selectedMessages.length || !forwardTargets.length) return;
     const msgsToForward = messages.filter(m => selectedMessages.includes(m.id));
+    const myName = getSafeName(user);
+    const myPhoto = getSafePhoto(user);
     
     for (let target of forwardTargets) {
       let roomId = target.id;
@@ -950,7 +1074,7 @@ export default function App() {
             const newRoom = await addDoc(collection(db, 'chatRooms'), {
               name: `Private`, type: 'private',
               createdAt: serverTimestamp(), lastMessageTime: serverTimestamp(), createdBy: user.uid, 
-              participants: [user.uid, target.uid], participantNames: [user.displayName, target.name], unreadCount: {}, pinnedBy: [], mutedBy: []
+              participants: [user.uid, target.uid], participantNames: [myName, target.name], unreadCount: {}, pinnedBy: [], mutedBy: []
             });
             roomId = newRoom.id;
             targetParticipants = [user.uid, target.uid];
@@ -963,7 +1087,7 @@ export default function App() {
       for (let msg of msgsToForward) {
         await addDoc(collection(db, `messages_${roomId}`), {
           text: msg.text || '', fileData: msg.fileData || null, fileName: msg.fileName || null, isImage: msg.isImage || false,
-          uid: user.uid, senderName: user.displayName, senderAvatar: user.photoURL, timestamp: serverTimestamp(), isEdited: false, isForwarded: true, isPinned: false, deletedFor: []
+          uid: user.uid, senderName: myName, senderAvatar: myPhoto, timestamp: serverTimestamp(), isEdited: false, isForwarded: true, isPinned: false, deletedFor: []
         });
       }
       
@@ -972,7 +1096,7 @@ export default function App() {
       const updateData = {
         lastMessage: previewLabel,
         lastSenderId: user.uid,
-        lastSenderName: user.displayName,
+        lastSenderName: myName,
         lastMessageTime: serverTimestamp()
       };
       targetParticipants.forEach(pUid => { if (pUid !== user.uid) updateData[`unreadCount.${pUid}`] = increment(1); });
@@ -1059,20 +1183,137 @@ export default function App() {
     } catch (error) { alert("Gagal mengubah foto profil."); }
   };
 
-  // HALAMAN LOGIN DENGAN LOGO & BRANDING "MD CHAT"
+  // HALAMAN LOGIN DENGAN LOGO & BRANDING "MD CHAT" (EMAIL/PASSWORD + GOOGLE)
   if (!user) {
+    const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
     return (
-      <div className="flex h-screen items-center justify-center bg-[#070b14]">
-        <div className="bg-[#111827] p-10 rounded-3xl shadow-[0_0_50px_rgba(56,189,248,0.15)] text-center max-w-sm w-full mx-4 border border-[#1e293b]">
-          <img src={APP_LOGO} alt="MD Chat Logo" className="w-28 h-28 mx-auto mb-5 rounded-3xl shadow-[0_0_30px_rgba(196,113,237,0.3)] object-contain" />
-          <h1 className="text-3xl font-black tracking-wider mb-2">
-            <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#00f2fe] via-[#4facfe] to-[#c471ed]">MD</span>{' '}
-            <span className="text-white">CHAT</span>
-          </h1>
-          <p className="mb-8 text-[#94a3b8] text-xs tracking-wide">Enterprise Real-Time Communication</p>
-          <button onClick={handleLogin} className="w-full bg-gradient-to-r from-[#00f2fe] via-[#3b82f6] to-[#c471ed] text-white py-3.5 rounded-xl transition-all font-bold shadow-lg hover:opacity-95">
-            Masuk dengan Google
+      <div className="flex min-h-screen items-center justify-center bg-[#070b14] p-4 overflow-y-auto">
+        <div className="bg-[#111827] p-7 sm:p-8 rounded-3xl shadow-[0_0_50px_rgba(56,189,248,0.15)] max-w-sm w-full border border-[#1e293b]">
+          <div className="text-center">
+            <img src={APP_LOGO} alt="MD Chat Logo" className="w-20 h-20 mx-auto mb-3.5 rounded-2xl shadow-[0_0_30px_rgba(196,113,237,0.3)] object-contain" />
+            <h1 className="text-2xl font-black tracking-wider mb-1">
+              <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#00f2fe] via-[#4facfe] to-[#c471ed]">MD</span>{' '}
+              <span className="text-white">CHAT</span>
+            </h1>
+            <p className="mb-5 text-[#94a3b8] text-xs tracking-wide">Enterprise Real-Time Communication</p>
+          </div>
+
+          {/* Toggle Masuk / Daftar Baru */}
+          <div className="grid grid-cols-2 gap-1 p-1 bg-[#070b14] rounded-xl border border-[#1e293b] mb-4">
+            <button
+              type="button"
+              onClick={() => { setAuthMode('login'); setAuthError(''); setAuthNotice(''); }}
+              className={`py-1.5 rounded-lg text-xs font-bold transition ${authMode === 'login' ? 'bg-[#1e293b] text-white shadow' : 'text-[#64748b] hover:text-[#cbd5e1]'}`}
+            >
+              Masuk
+            </button>
+            <button
+              type="button"
+              onClick={() => { setAuthMode('register'); setAuthError(''); setAuthNotice(''); }}
+              className={`py-1.5 rounded-lg text-xs font-bold transition ${authMode === 'register' ? 'bg-[#1e293b] text-white shadow' : 'text-[#64748b] hover:text-[#cbd5e1]'}`}
+            >
+              Daftar Baru
+            </button>
+          </div>
+
+          <form onSubmit={handleEmailAuthSubmit} className="space-y-3 text-left">
+            {authMode === 'register' && (
+              <div className="relative">
+                <User size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#64748b]" />
+                <input
+                  type="text"
+                  value={authName}
+                  onChange={(e) => setAuthName(e.target.value)}
+                  placeholder="Nama Lengkap"
+                  className="w-full bg-[#070b14] border border-[#1e293b] focus:border-[#38bdf8] rounded-xl pl-10 pr-3.5 py-2.5 text-xs text-white placeholder-[#64748b] outline-none transition"
+                />
+              </div>
+            )}
+
+            <div className="relative">
+              <Mail size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#64748b]" />
+              <input
+                type="email"
+                value={authEmail}
+                onChange={(e) => setAuthEmail(e.target.value)}
+                placeholder="Email (misal: nama@gmail.com)"
+                autoComplete="email"
+                className="w-full bg-[#070b14] border border-[#1e293b] focus:border-[#38bdf8] rounded-xl pl-10 pr-3.5 py-2.5 text-xs text-white placeholder-[#64748b] outline-none transition"
+              />
+            </div>
+
+            <div className="relative">
+              <Lock size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#64748b]" />
+              <input
+                type={showAuthPassword ? 'text' : 'password'}
+                value={authPassword}
+                onChange={(e) => setAuthPassword(e.target.value)}
+                placeholder={authMode === 'register' ? 'Buat Password (min. 6 karakter)' : 'Password'}
+                autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
+                className="w-full bg-[#070b14] border border-[#1e293b] focus:border-[#38bdf8] rounded-xl pl-10 pr-9 py-2.5 text-xs text-white placeholder-[#64748b] outline-none transition"
+              />
+              <button
+                type="button"
+                onClick={() => setShowAuthPassword(!showAuthPassword)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748b] hover:text-white"
+              >
+                {showAuthPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+              </button>
+            </div>
+
+            {authMode === 'login' && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={handlePasswordReset}
+                  disabled={authLoading}
+                  className="text-[11px] text-[#38bdf8] hover:underline font-medium"
+                >
+                  Atur / Lupa Password?
+                </button>
+              </div>
+            )}
+
+            {authError && (
+              <div className="p-2.5 rounded-xl bg-[#ef4444]/10 border border-[#ef4444]/30 text-[#fca5a5] text-[11px] leading-relaxed">
+                {authError}
+              </div>
+            )}
+
+            {authNotice && (
+              <div className="p-2.5 rounded-xl bg-[#10b981]/10 border border-[#10b981]/30 text-[#6ee7b7] text-[11px] leading-relaxed">
+                {authNotice}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={authLoading}
+              className="w-full bg-gradient-to-r from-[#00f2fe] via-[#3b82f6] to-[#c471ed] text-white py-3 rounded-xl transition-all font-bold text-xs shadow-lg hover:opacity-95 disabled:opacity-50 flex items-center justify-center gap-2"
+            >
+              {authLoading && <Loader2 size={15} className="animate-spin" />}
+              <span>{authMode === 'register' ? 'Buat Akun & Masuk' : 'Masuk'}</span>
+            </button>
+          </form>
+
+          <div className="flex items-center gap-3 my-4">
+            <div className="h-px flex-1 bg-[#1e293b]" />
+            <span className="text-[10px] uppercase tracking-wider text-[#64748b] font-semibold">atau</span>
+            <div className="h-px flex-1 bg-[#1e293b]" />
+          </div>
+
+          <button
+            type="button"
+            onClick={handleLogin}
+            className="w-full bg-[#1e293b] hover:bg-[#273549] border border-[#334155] text-[#f1f5f9] py-2.5 rounded-xl transition-all font-semibold text-xs flex items-center justify-center gap-2"
+          >
+            <span>Masuk dengan Google</span>
           </button>
+          {isInIframe && (
+            <p className="text-[10px] text-[#64748b] text-center mt-2">
+              Gunakan Email & Password di atas untuk masuk langsung dari Merch Hub.
+            </p>
+          )}
         </div>
       </div>
     );
@@ -1106,7 +1347,7 @@ export default function App() {
   const activeGroupMemberUids = activeGroup?.type === 'group'
     ? (activeGroup.participants?.length ? activeGroup.participants : [user.uid, ...contacts.map(c => c.uid)]).filter(uid => !activeGroup.removedParticipants?.includes(uid))
     : [];
-  const allKnownUsers = [{ uid: user.uid, name: `${user.displayName} (Anda)`, email: user.email, photo: user.photoURL }, ...contacts];
+  const allKnownUsers = [{ uid: user.uid, name: `${getSafeName(user)} (Anda)`, email: user.email, photo: getSafePhoto(user) }, ...contacts];
   const groupMemberObjects = allKnownUsers.filter(u => activeGroupMemberUids.includes(u.uid));
   const nonMemberContacts = contacts.filter(c => !activeGroupMemberUids.includes(c.uid));
 
@@ -1517,9 +1758,9 @@ export default function App() {
         <div className="bg-[#0f172a] h-16 flex items-center justify-between px-4 shrink-0 border-b border-[#1e293b]">
           <div className="flex items-center gap-2.5 overflow-hidden">
             <img src={APP_LOGO} alt="MD Chat" className="w-8 h-8 rounded-lg shadow-md border border-[#334155] shrink-0 object-cover" />
-            <img src={user.photoURL} alt="Profil" className="w-8 h-8 rounded-xl shadow-md border border-[#334155] shrink-0" />
+            <img src={getSafePhoto(user)} alt="Profil" className="w-8 h-8 rounded-xl shadow-md border border-[#334155] shrink-0" />
             <div className="min-w-0">
-              <div className="font-bold text-[#f1f5f9] truncate text-[13px]">{user.displayName}</div>
+              <div className="font-bold text-[#f1f5f9] truncate text-[13px]">{getSafeName(user)}</div>
               {isAdmin ? (
                 <div className="text-[9px] text-[#00f2fe] font-bold uppercase tracking-wider">MD Chat Admin</div>
               ) : (
