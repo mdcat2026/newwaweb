@@ -12,8 +12,8 @@ import {
   updateProfile,
   sendPasswordResetEmail
 } from 'firebase/auth';
-import { getFirestore, collection, addDoc, getDocs, onSnapshot, query, orderBy, serverTimestamp, doc, deleteDoc, updateDoc, setDoc, increment, arrayUnion, arrayRemove } from 'firebase/firestore';
-import { Send, LogOut, Paperclip, Search, CheckCheck, FileText, ArrowLeft, Download, ChevronDown, Trash2, Edit2, Share2, X, Users, User, CheckSquare, Square, MessageSquare, Edit3, Camera, Plus, MoreVertical, Eye, EyeOff, Lock, Smartphone, Star, Copy, Bell, BellOff, Volume2, VolumeX, Pin, UserPlus, UserMinus, Mail, Link2, ShieldAlert, Loader2 } from 'lucide-react';
+import { getFirestore, collection, addDoc, getDocs, getDoc, onSnapshot, query, orderBy, serverTimestamp, doc, deleteDoc, updateDoc, setDoc, increment, arrayUnion, arrayRemove } from 'firebase/firestore';
+import { Send, LogOut, Paperclip, Search, CheckCheck, FileText, ArrowLeft, Download, ChevronDown, Trash2, Edit2, Share2, X, Users, User, CheckSquare, Square, MessageSquare, Edit3, Camera, Plus, MoreVertical, Eye, EyeOff, Lock, Smartphone, Star, Copy, Bell, BellOff, Volume2, VolumeX, Pin, UserPlus, UserMinus, Mail, Link2, ShieldAlert, Loader2, Clock, CheckCircle2, XCircle } from 'lucide-react';
 
 // ==========================================
 // 1. TEMPEL FIREBASE CONFIG ANDA DI SINI
@@ -36,12 +36,8 @@ const CLOUDINARY_CLOUD_NAME = 'm8cnadmw';
 const CLOUDINARY_UPLOAD_PRESET = 'Newwaweb'; 
 const ADMIN_EMAIL = 'buyerfood24@gmail.com'; 
 
-// Opsional: Jika Anda mengunggah file gambar logo MD Chat ke Cloudinary atau folder public,
-// Anda bisa menempelkan URL-nya di dalam tanda kutip di bawah ini. Jika dikosongkan, sistem
-// otomatis memakai replika SVG Neon MD Chat berkualitas tinggi di bawahnya.
 const CUSTOM_LOGO_IMAGE_URL = 'https://res.cloudinary.com/m8cnadmw/image/upload/v1794388145/khqdyezi9qhiiedndlg7.jpg';
 
-// REPLIKA SVG NEON CYBERPUNK "MD CHAT" (SESUAI GAMBAR LOGO ANDA)
 const MD_CHAT_LOGO_SVG = `data:image/svg+xml;utf8,${encodeURIComponent(`
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
   <defs>
@@ -62,15 +58,11 @@ const MD_CHAT_LOGO_SVG = `data:image/svg+xml;utf8,${encodeURIComponent(`
   <rect width="240" height="240" rx="52" fill="#070b14"/>
   <circle cx="120" cy="112" r="78" fill="#0f172a" stroke="url(#neonCyanPurple)" stroke-width="3.5" opacity="0.9"/>
   <circle cx="120" cy="112" r="66" fill="none" stroke="url(#neonPinkBlue)" stroke-width="1.5" stroke-dasharray="18 8 6 8" opacity="0.65"/>
-  <!-- Huruf M Neon -->
   <path d="M52 146 V76 L84 116 L116 76 V146" fill="none" stroke="url(#neonCyanPurple)" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow)"/>
-  <!-- Huruf D berbentuk Balon Chat + Ekor Kanan Bawah -->
   <path d="M122 76 H150 C174 76 190 92 190 111 C190 126 180 138 166 143 L178 164 L152 146 H122 Z" fill="#0f172a" stroke="url(#neonPinkBlue)" stroke-width="12" stroke-linejoin="round" filter="url(#glow)"/>
-  <!-- 3 Titik Chat di dalam D -->
   <circle cx="142" cy="111" r="4.5" fill="#38bdf8"/>
   <circle cx="155" cy="111" r="4.5" fill="#818cf8"/>
   <circle cx="168" cy="111" r="4.5" fill="#e879f9"/>
-  <!-- Teks MD CHAT -->
   <text x="82" y="216" font-family="Arial, sans-serif" font-weight="900" font-size="27" fill="url(#neonCyanPurple)" letter-spacing="1.5">MD</text>
   <text x="132" y="216" font-family="Arial, sans-serif" font-weight="900" font-size="27" fill="#ffffff" letter-spacing="1.5">CHAT</text>
 </svg>
@@ -89,7 +81,10 @@ const getSafePhoto = (u) =>
 
 export default function App() {
   const [user, setUser] = useState(null);
+  // Status izin akses user: 'checking' | 'approved' | 'pending' | 'blocked'
+  const [accessStatus, setAccessStatus] = useState('checking');
   const [contacts, setContacts] = useState([]);
+  const [pendingUsers, setPendingUsers] = useState([]);
 
   // State Login Email/Password (support iframe Merch Hub)
   const [authMode, setAuthMode] = useState('login'); // 'login' | 'register'
@@ -170,7 +165,7 @@ export default function App() {
   const notifSettingsRef = useRef(notifSettings);
   const uploadingLockRef = useRef(false);
 
-  const isAdmin = user?.email === ADMIN_EMAIL;
+  const isAdmin = user?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
 
   // OTOMATIS PASANG FAVICON, TITLE & LOGO "MD CHAT" DI BROWSER DAN HOME SCREEN HP
   useEffect(() => {
@@ -180,7 +175,7 @@ export default function App() {
       existingIcons.forEach(el => el.parentNode?.removeChild(el));
 
       const link = document.createElement('link');
-      link.type = CUSTOM_LOGO_IMAGE_URL ? 'image/png' : 'image/svg+xml';
+      link.type = CUSTOM_LOGO_IMAGE_URL ? 'image/jpeg' : 'image/svg+xml';
       link.rel = 'icon';
       link.href = APP_LOGO;
       document.head.appendChild(link);
@@ -440,57 +435,145 @@ export default function App() {
     }
   }, []);
 
+  // PENDAFTARAN AKUN & DETEKSI PERLU IZIN ADMIN (MENDUKUNG GOOGLE & EMAIL/PASSWORD)
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
-      if (currentUser) {
-        const safeName = getSafeName(currentUser);
-        const safePhoto = getSafePhoto(currentUser);
-        await setDoc(doc(db, 'users', currentUser.uid), {
-          uid: currentUser.uid,
-          email: currentUser.email || '',
-          name: safeName,
-          photo: safePhoto,
-          lastSeen: serverTimestamp()
-        }, { merge: true });
+      if (!currentUser) {
+        setAccessStatus('checking');
+        return;
+      }
 
-        const pendingJoinId = localStorage.getItem('mdchat_pending_join');
-        if (pendingJoinId) {
-          try {
-            await updateDoc(doc(db, 'chatRooms', pendingJoinId), {
-              participants: arrayUnion(currentUser.uid),
-              removedParticipants: arrayRemove(currentUser.uid)
-            });
-            localStorage.removeItem('mdchat_pending_join');
-            window.history.replaceState({}, document.title, window.location.pathname);
-            showToast("Anda berhasil bergabung ke grup melalui tautan undangan!");
-          } catch (e) {
-            localStorage.removeItem('mdchat_pending_join');
+      setAccessStatus('checking');
+      const userRef = doc(db, 'users', currentUser.uid);
+      const isUserAdmin = currentUser.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+      const safeName = getSafeName(currentUser);
+      const safePhoto = getSafePhoto(currentUser);
+
+      try {
+        const snap = await getDoc(userRef);
+        const pendingJoinId = localStorage.getItem('mdchat_pending_join') || null;
+
+        if (!snap.exists()) {
+          // Akun baru (Google maupun Email/Password) yang belum pernah login sebelumnya
+          await setDoc(userRef, {
+            uid: currentUser.uid,
+            email: currentUser.email || '',
+            name: safeName,
+            photo: safePhoto,
+            status: isUserAdmin ? 'approved' : 'pending',
+            isApproved: isUserAdmin ? true : false,
+            isBlocked: false,
+            requestedJoinRoomId: pendingJoinId,
+            createdAt: serverTimestamp(),
+            lastSeen: serverTimestamp()
+          });
+          setAccessStatus(isUserAdmin ? 'approved' : 'pending');
+        } else {
+          const data = snap.data();
+          // Migrasi otomatis akun lama yang sudah pernah login sebelum sistem approval aktif
+          const isLegacyApproved = data.status === undefined && data.isApproved === undefined && !data.isBlocked;
+          const approved = isUserAdmin || data.status === 'approved' || data.isApproved === true || isLegacyApproved;
+
+          const updatePayload = {
+            email: currentUser.email || '',
+            name: data.name || safeName,
+            photo: data.photo || safePhoto,
+            lastSeen: serverTimestamp()
+          };
+          if (isLegacyApproved) {
+            updatePayload.status = 'approved';
+            updatePayload.isApproved = true;
+          }
+          if (pendingJoinId && !approved) {
+            updatePayload.requestedJoinRoomId = pendingJoinId;
+          }
+          await setDoc(userRef, updatePayload, { merge: true });
+
+          if ((data.isBlocked || data.status === 'blocked') && !isUserAdmin) {
+            setAccessStatus('blocked');
+          } else if (approved) {
+            setAccessStatus('approved');
+          } else {
+            setAccessStatus('pending');
           }
         }
+      } catch (err) {
+        console.error("Gagal memeriksa izin akun:", err);
+        setAccessStatus(isUserAdmin ? 'approved' : 'pending');
       }
     });
     return () => unsubscribe();
   }, []);
 
+  // LISTEN REAL-TIME STATUS AKUN SENDIRI (OTOMATIS MASUK BEGITU ADMIN KLIK SETUJUI)
   useEffect(() => {
     if (!user) return;
+    const unsubSelf = onSnapshot(doc(db, 'users', user.uid), async (docSnap) => {
+      if (!docSnap.exists()) return;
+      const data = docSnap.data();
+      const isUserAdmin = user.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+
+      if ((data.isBlocked || data.status === 'blocked') && !isUserAdmin) {
+        setAccessStatus('blocked');
+        return;
+      }
+
+      const isLegacyApproved = data.status === undefined && data.isApproved === undefined && !data.isBlocked;
+      const approved = isUserAdmin || data.status === 'approved' || data.isApproved === true || isLegacyApproved;
+
+      if (approved) {
+        setAccessStatus('approved');
+        const joinId = localStorage.getItem('mdchat_pending_join') || data.requestedJoinRoomId;
+        if (joinId) {
+          try {
+            await updateDoc(doc(db, 'chatRooms', joinId), {
+              participants: arrayUnion(user.uid),
+              removedParticipants: arrayRemove(user.uid)
+            });
+            await updateDoc(doc(db, 'users', user.uid), { requestedJoinRoomId: null });
+            localStorage.removeItem('mdchat_pending_join');
+            window.history.replaceState({}, document.title, window.location.pathname);
+            showToast("Izin disetujui! Anda berhasil bergabung ke grup.");
+          } catch (e) {
+            localStorage.removeItem('mdchat_pending_join');
+          }
+        }
+      } else {
+        setAccessStatus('pending');
+      }
+    });
+    return () => unsubSelf();
+  }, [user]);
+
+  // LISTEN DAFTAR KONTAK & DAFTAR ANTRIAN PERSETUJUAN ADMIN
+  useEffect(() => {
+    if (!user || accessStatus !== 'approved') return;
     const qUsers = query(collection(db, 'users'));
     const unsub = onSnapshot(qUsers, (snapshot) => {
       const allDocs = snapshot.docs.map(d => d.data());
-      const myDoc = allDocs.find(u => u.uid === user.uid);
-      if (myDoc?.isBlocked && user.email !== ADMIN_EMAIL) {
-        alert("Akses akun Anda telah dinonaktifkan oleh Administrator.");
-        signOut(auth);
-        return;
-      }
-      setContacts(allDocs.filter(u => u.uid !== user.uid && !u.isBlocked));
+      const approvedList = [];
+      const pendingList = [];
+
+      allDocs.forEach(u => {
+        if (u.uid === user.uid || u.isBlocked || u.status === 'blocked') return;
+        const isLegacy = u.status === undefined && u.isApproved === undefined;
+        if (u.status === 'approved' || u.isApproved === true || isLegacy || u.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase()) {
+          approvedList.push(u);
+        } else {
+          pendingList.push(u);
+        }
+      });
+
+      setContacts(approvedList);
+      setPendingUsers(pendingList);
     });
     return () => unsub();
-  }, [user]);
+  }, [user, accessStatus]);
 
+  // LISTEN DAFTAR CHAT (HANYA AKTIF JIKA SUDAH DISETUJUI ADMIN)
   useEffect(() => {
-    if (!user) return;
+    if (!user || accessStatus !== 'approved') return;
     const qRooms = query(collection(db, 'chatRooms'), orderBy('lastMessageTime', 'desc'));
     const unsub = onSnapshot(qRooms, (snapshot) => {
       const rooms = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
@@ -572,10 +655,10 @@ export default function App() {
       document.title = totalUnreadGlobal > 0 ? `(${totalUnreadGlobal}) MD Chat` : 'MD Chat';
     });
     return () => unsub();
-  }, [user, contacts, activeGroup?.id, isMobileChatOpen]);
+  }, [user, accessStatus, contacts, activeGroup?.id, isMobileChatOpen]);
 
   useEffect(() => {
-    if (!user || !activeGroup) return;
+    if (!user || accessStatus !== 'approved' || !activeGroup) return;
     setCurrentPinIndex(0);
 
     if (activeGroup.id) {
@@ -594,11 +677,11 @@ export default function App() {
     
     setIsSelectionMode(false); setSelectedMessages([]); setShowGroupInfo(false); setChatSearch(''); setShowChatSearch(false);
     return () => unsub();
-  }, [activeGroup?.id, user]);
+  }, [activeGroup?.id, user, accessStatus]);
 
   useEffect(() => {
     const handlePaste = (e) => {
-      if (!user || !activeGroup || modalConfig.type) return; 
+      if (!user || accessStatus !== 'approved' || !activeGroup || modalConfig.type) return; 
       const items = e.clipboardData?.items;
       if (!items) return;
       for (let i = 0; i < items.length; i++) {
@@ -610,7 +693,7 @@ export default function App() {
     };
     window.addEventListener('paste', handlePaste);
     return () => window.removeEventListener('paste', handlePaste);
-  }, [user, activeGroup, modalConfig]);
+  }, [user, accessStatus, activeGroup, modalConfig]);
 
   const handleTouchStartMsg = (msgId) => {
     if (isSelectionMode) return;
@@ -746,7 +829,7 @@ export default function App() {
 
     const subject = encodeURIComponent(`Undangan Bergabung ke Grup "${activeGroup.displayName}" - MD Chat`);
     const body = encodeURIComponent(
-      `Halo,\n\n${getSafeName(user)} mengundang Anda untuk bergabung ke ruang percakapan grup "${activeGroup.displayName}" di aplikasi MD Chat.\n\nKlik tautan di bawah ini untuk langsung bergabung:\n${joinLink}\n\nSalam,\nTim MD Chat`
+      `Halo,\n\n${getSafeName(user)} mengundang Anda untuk bergabung ke ruang percakapan grup "${activeGroup.displayName}" di aplikasi MD Chat.\n\nKlik tautan di bawah ini untuk login dan meminta izin masuk:\n${joinLink}\n\nSalam,\nTim MD Chat`
     );
     window.open(`mailto:${targetEmail}?subject=${subject}&body=${body}`, '_blank');
     setInviteEmail('');
@@ -760,11 +843,37 @@ export default function App() {
     showToast("Tautan undangan grup disalin!");
   };
 
+  // FUNGSI ADMIN: SETUJUI (ACC) AKUN BARU
+  const handleAdminApproveUser = async (targetUser) => {
+    if (!isAdmin) return;
+    try {
+      await updateDoc(doc(db, 'users', targetUser.uid), {
+        status: 'approved',
+        isApproved: true,
+        isBlocked: false
+      });
+      if (targetUser.requestedJoinRoomId) {
+        await updateDoc(doc(db, 'chatRooms', targetUser.requestedJoinRoomId), {
+          participants: arrayUnion(targetUser.uid),
+          removedParticipants: arrayRemove(targetUser.uid)
+        }).catch(() => {});
+      }
+      showToast(`Akun ${targetUser.name} berhasil disetujui!`);
+    } catch (e) {
+      alert("Gagal menyetujui akun.");
+    }
+  };
+
+  // FUNGSI ADMIN: TOLAK / BLOKIR AKUN
   const handleAdminDeleteUserAccount = async (targetUser) => {
     if (!isAdmin) return;
-    if (!window.confirm(`PERINGATAN ADMIN:\nKeluarkan dan blokir akun "${targetUser.name}" (${targetUser.email}) dari seluruh sistem MD Chat?`)) return;
+    if (!window.confirm(`PERINGATAN ADMIN:\nTolak dan blokir akun "${targetUser.name}" (${targetUser.email}) dari sistem MD Chat?`)) return;
     try {
-      await updateDoc(doc(db, 'users', targetUser.uid), { isBlocked: true });
+      await updateDoc(doc(db, 'users', targetUser.uid), {
+        status: 'blocked',
+        isApproved: false,
+        isBlocked: true
+      });
       for (const room of chatRooms) {
         if (room.participants?.includes(targetUser.uid)) {
           await updateDoc(doc(db, 'chatRooms', room.id), {
@@ -773,9 +882,9 @@ export default function App() {
           }).catch(() => {});
         }
       }
-      showToast(`Akun ${targetUser.name} berhasil dihapus & diblokir.`);
+      showToast(`Akun ${targetUser.name} ditolak & diblokir.`);
     } catch (e) {
-      alert("Gagal menghapus akun.");
+      alert("Gagal memblokir akun.");
     }
   };
 
@@ -815,6 +924,8 @@ export default function App() {
     try {
       if (authMode === 'register') {
         const cleanName = authName.trim() || email.split('@')[0];
+        const isNewAdmin = email.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+        const pendingJoinId = localStorage.getItem('mdchat_pending_join') || null;
         const cred = await createUserWithEmailAndPassword(auth, email, authPassword);
         const photoUrl = `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(cleanName)}&backgroundColor=1e293b`;
         await updateProfile(cred.user, { displayName: cleanName, photoURL: photoUrl });
@@ -823,6 +934,11 @@ export default function App() {
           email: cred.user.email,
           name: cleanName,
           photo: photoUrl,
+          status: isNewAdmin ? 'approved' : 'pending',
+          isApproved: isNewAdmin ? true : false,
+          isBlocked: false,
+          requestedJoinRoomId: pendingJoinId,
+          createdAt: serverTimestamp(),
           lastSeen: serverTimestamp()
         }, { merge: true });
       } else {
@@ -1173,17 +1289,22 @@ export default function App() {
   };
   const handleUpdateGroupPhoto = async (e) => {
     const file = e.target.files[0];
-    if (!file) return;
-    if (!isAdmin && activeGroup.createdBy !== user.uid) return alert("Hanya Admin/Pembuat yang bisa mengubah foto.");
+    if (!file || !activeGroup) return;
+    showToast("Mengunggah foto profil grup baru...");
     const formData = new FormData(); formData.append('file', file); formData.append('upload_preset', CLOUDINARY_UPLOAD_PRESET);
     try {
       const response = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`, { method: 'POST', body: formData });
       const data = await response.json();
-      if (data.secure_url) { await updateDoc(doc(db, 'chatRooms', activeGroup.id), { avatar: data.secure_url }); setActiveGroup({...activeGroup, avatar: data.secure_url, displayAvatar: data.secure_url}); }
+      if (data.secure_url) {
+        await updateDoc(doc(db, 'chatRooms', activeGroup.id), { avatar: data.secure_url });
+        setActiveGroup(prev => ({...prev, avatar: data.secure_url, displayAvatar: data.secure_url}));
+        showToast("Foto grup berhasil diperbarui!");
+      }
     } catch (error) { alert("Gagal mengubah foto profil."); }
+    e.target.value = '';
   };
 
-  // HALAMAN LOGIN DENGAN LOGO & BRANDING "MD CHAT" (EMAIL/PASSWORD + GOOGLE)
+  // 1. HALAMAN LOGIN DENGAN LOGO & BRANDING "MD CHAT" (EMAIL/PASSWORD + GOOGLE)
   if (!user) {
     const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
     return (
@@ -1198,7 +1319,6 @@ export default function App() {
             <p className="mb-5 text-[#94a3b8] text-xs tracking-wide">Enterprise Real-Time Communication</p>
           </div>
 
-          {/* Toggle Masuk / Daftar Baru */}
           <div className="grid grid-cols-2 gap-1 p-1 bg-[#070b14] rounded-xl border border-[#1e293b] mb-4">
             <button
               type="button"
@@ -1314,6 +1434,76 @@ export default function App() {
               Gunakan Email & Password di atas untuk masuk langsung dari Merch Hub.
             </p>
           )}
+        </div>
+      </div>
+    );
+  }
+
+  // 2. LAYAR PEMERIKSAAN IZIN AKSES
+  if (accessStatus === 'checking') {
+    return (
+      <div className="flex h-screen flex-col items-center justify-center bg-[#070b14] text-white">
+        <Loader2 size={36} className="text-[#00f2fe] animate-spin mb-4" />
+        <p className="text-sm font-semibold text-[#94a3b8]">Memverifikasi izin akses akun...</p>
+      </div>
+    );
+  }
+
+  // 3. LAYAR RUANG TUNGGU PERSETUJUAN ADMIN (UNTUK AKUN BARU)
+  if (accessStatus === 'pending') {
+    return (
+      <div className="flex h-screen items-center justify-center bg-[#070b14] p-4">
+        <div className="bg-[#111827] p-8 rounded-3xl shadow-[0_0_50px_rgba(234,179,8,0.15)] text-center max-w-md w-full border border-[#334155]">
+          <div className="w-20 h-20 rounded-full bg-[#eab308]/15 border border-[#eab308]/40 flex items-center justify-center mx-auto mb-5">
+            <Clock size={38} className="text-[#eab308] animate-pulse" />
+          </div>
+          <h2 className="text-xl font-black text-white mb-2">Menunggu Persetujuan Admin</h2>
+          <p className="text-xs text-[#94a3b8] leading-relaxed mb-6">
+            Akun Anda belum terdaftar sebelumnya di <strong className="text-white">MD Chat</strong>. Demi keamanan, Admin harus menyetujui permintaan bergabung Anda terlebih dahulu.
+          </p>
+
+          <div className="bg-[#0f172a] p-4 rounded-2xl border border-[#1e293b] flex items-center gap-3 text-left mb-6">
+            <img src={getSafePhoto(user)} alt={getSafeName(user)} className="w-11 h-11 rounded-full border border-[#334155] shrink-0" />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold text-white truncate">{getSafeName(user)}</p>
+              <p className="text-xs text-[#64748b] truncate">{user.email}</p>
+              <span className="inline-block mt-1 px-2 py-0.5 bg-[#eab308]/20 text-[#eab308] text-[10px] font-bold rounded-md">Status: Menunggu ACC Admin</span>
+            </div>
+          </div>
+
+          <p className="text-[11px] text-[#64748b] mb-5">
+            Layar ini akan otomatis masuk ke ruang obrolan begitu Admin menyetujui akun Anda.
+          </p>
+
+          <button
+            onClick={() => signOut(auth)}
+            className="w-full py-3 rounded-xl bg-[#1e293b] hover:bg-[#334155] text-[#f1f5f9] text-xs font-bold transition flex items-center justify-center gap-2"
+          >
+            <LogOut size={15} className="text-[#ef4444]" /> Keluar / Ganti Akun
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // 4. LAYAR JIKA AKUN DITOLAK / DIBLOKIR ADMIN
+  if (accessStatus === 'blocked') {
+    return (
+      <div className="flex h-screen items-center justify-center bg-[#070b14] p-4">
+        <div className="bg-[#111827] p-8 rounded-3xl shadow-2xl text-center max-w-md w-full border border-[#ef4444]/40">
+          <div className="w-20 h-20 rounded-full bg-[#ef4444]/15 border border-[#ef4444]/40 flex items-center justify-center mx-auto mb-5">
+            <ShieldAlert size={38} className="text-[#ef4444]" />
+          </div>
+          <h2 className="text-xl font-black text-white mb-2">Akses Ditolak</h2>
+          <p className="text-xs text-[#94a3b8] leading-relaxed mb-6">
+            Permintaan bergabung untuk akun <strong className="text-white">{user.email}</strong> tidak diizinkan atau telah dinonaktifkan oleh Administrator MD Chat.
+          </p>
+          <button
+            onClick={() => signOut(auth)}
+            className="w-full py-3 rounded-xl bg-[#ef4444] hover:bg-[#dc2626] text-white text-xs font-bold transition flex items-center justify-center gap-2"
+          >
+            <LogOut size={15} /> Keluar
+          </button>
         </div>
       </div>
     );
@@ -1502,35 +1692,91 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL ADMIN: KELOLA & BLOKIR AKUN PENGGUNA */}
+      {/* MODAL ADMIN: PERSETUJUAN AKUN BARU (PENDING) & KELOLA AKUN TERDAFTAR */}
       {modalConfig.type === 'manageUsers' && isAdmin && (
         <div className="fixed inset-0 z-[750] bg-[#020617]/80 backdrop-blur-md flex items-center justify-center p-4" onClick={() => setModalConfig({ type: null })}>
-          <div className="bg-[#1e293b] w-full max-w-md rounded-3xl border border-[#334155] shadow-2xl overflow-hidden flex flex-col max-h-[80vh]" onClick={e => e.stopPropagation()}>
+          <div className="bg-[#1e293b] w-full max-w-md rounded-3xl border border-[#334155] shadow-2xl overflow-hidden flex flex-col max-h-[85vh]" onClick={e => e.stopPropagation()}>
             <div className="p-5 border-b border-[#334155] flex justify-between items-center bg-[#0f172a]">
               <h2 className="font-bold text-[#f1f5f9] text-base flex items-center gap-2">
-                <ShieldAlert className="text-[#ef4444]" size={18}/> Kelola Akun MD Chat ({contacts.length})
+                <ShieldAlert className="text-[#00f2fe]" size={18}/> Kontrol Akses Akun MD Chat
               </h2>
               <button onClick={() => setModalConfig({ type: null })} className="text-[#94a3b8] hover:text-white"><X size={20}/></button>
             </div>
-            <div className="p-4 flex-1 overflow-y-auto hide-scroll flex flex-col gap-2">
-              {contacts.length === 0 && <p className="text-xs text-[#64748b] text-center py-6">Tidak ada akun lain yang terdaftar.</p>}
-              {contacts.map(c => (
-                <div key={c.uid} className="flex items-center justify-between p-3 bg-[#0f172a] rounded-2xl border border-[#334155]">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <img src={c.photo} alt={c.name} className="w-10 h-10 rounded-full shrink-0" />
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-[#f1f5f9] truncate">{c.name}</p>
-                      <p className="text-[11px] text-[#64748b] truncate">{c.email}</p>
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => handleAdminDeleteUserAccount(c)}
-                    className="bg-[#ef4444]/15 hover:bg-[#ef4444] text-[#ef4444] hover:text-white px-3 py-1.5 rounded-xl text-xs font-bold transition shrink-0 ml-2"
-                  >
-                    Keluarkan
-                  </button>
+
+            <div className="p-4 flex-1 overflow-y-auto hide-scroll flex flex-col gap-4">
+              {/* BAGIAN 1: ANTRIAN PERMINTAAN IZIN MASUK */}
+              <div>
+                <div className="flex items-center justify-between mb-2 px-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#eab308] flex items-center gap-1.5">
+                    <Clock size={13}/> Menunggu Izin Masuk ({pendingUsers.length})
+                  </span>
                 </div>
-              ))}
+                {pendingUsers.length === 0 ? (
+                  <div className="bg-[#0f172a]/60 border border-[#334155]/60 rounded-2xl p-4 text-center text-xs text-[#64748b]">
+                    Tidak ada akun baru yang menunggu persetujuan.
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    {pendingUsers.map(p => (
+                      <div key={p.uid} className="flex items-center justify-between p-3 bg-[#eab308]/10 rounded-2xl border border-[#eab308]/40">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <img src={p.photo} alt={p.name} className="w-10 h-10 rounded-full shrink-0 border border-[#eab308]/50" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-white truncate">{p.name}</p>
+                            <p className="text-[11px] text-[#cbd5e1] truncate">{p.email}</p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0 ml-2">
+                          <button
+                            onClick={() => handleAdminApproveUser(p)}
+                            className="bg-[#10b981] hover:bg-[#059669] text-white px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 shadow transition"
+                            title="Setujui Masuk"
+                          >
+                            <CheckCircle2 size={14}/> Setujui
+                          </button>
+                          <button
+                            onClick={() => handleAdminDeleteUserAccount(p)}
+                            className="bg-[#ef4444]/20 hover:bg-[#ef4444] text-[#ef4444] hover:text-white p-1.5 rounded-xl transition"
+                            title="Tolak & Blokir"
+                          >
+                            <XCircle size={15}/>
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* BAGIAN 2: AKUN YANG SUDAH DISETUJUI (AKTIF) */}
+              <div className="pt-2 border-t border-[#334155]">
+                <span className="block text-[11px] font-bold uppercase tracking-wider text-[#10b981] mb-2 px-1">
+                  Akun Aktif Terdaftar ({contacts.length})
+                </span>
+                {contacts.length === 0 ? (
+                  <p className="text-xs text-[#64748b] text-center py-4">Belum ada anggota lain yang aktif.</p>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    {contacts.map(c => (
+                      <div key={c.uid} className="flex items-center justify-between p-3 bg-[#0f172a] rounded-2xl border border-[#334155]">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <img src={c.photo} alt={c.name} className="w-9 h-9 rounded-full shrink-0" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-[#f1f5f9] truncate">{c.name}</p>
+                            <p className="text-[11px] text-[#64748b] truncate">{c.email}</p>
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => handleAdminDeleteUserAccount(c)}
+                          className="bg-[#ef4444]/15 hover:bg-[#ef4444] text-[#ef4444] hover:text-white px-3 py-1.5 rounded-xl text-xs font-bold transition shrink-0 ml-2"
+                        >
+                          Blokir
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -1649,7 +1895,7 @@ export default function App() {
               ) : (
                 <div>
                   <div className="flex items-center bg-[#0f172a] rounded-xl px-4 py-2 border border-[#334155] mb-4"><Search size={16} className="text-[#64748b]" /><input type="text" value={contactSearch} onChange={e => setContactSearch(e.target.value)} placeholder="Cari kontak..." className="bg-transparent border-none outline-none text-sm text-white w-full ml-3" /></div>
-                  <label className="block text-xs text-[#94a3b8] mb-2 uppercase font-semibold">Daftar Kontak ({filteredContacts.length})</label>
+                  <label className="block text-xs text-[#94a3b8] mb-2 uppercase font-semibold">Daftar Kontak Aktif ({filteredContacts.length})</label>
                   <div className="flex flex-col gap-2">
                     {filteredContacts.map(c => (
                       <div key={c.uid} onClick={() => submitNewJapri(c)} className="flex items-center gap-3 p-3 bg-[#0f172a] hover:bg-[#334155] border border-[#334155] rounded-xl cursor-pointer transition">
@@ -1668,7 +1914,7 @@ export default function App() {
         </div>
       )}
 
-      {/* LAYAR PRA-KIRIM FILE DENGAN INDIKATOR LOADING & ANTI-SPAM KLIK */}
+      {/* LAYAR PRA-KIRIM FILE */}
       {pendingUploadFile && (
         <div className="fixed inset-0 z-[300] bg-[#020617]/95 flex flex-col backdrop-blur-sm">
            <div className="h-16 flex items-center px-4 shrink-0 border-b border-[#334155]">
@@ -1742,11 +1988,14 @@ export default function App() {
         
         <div className="absolute bottom-5 right-5 z-50">
           {showFabMenu && (
-             <div className="absolute bottom-14 right-0 bg-[#1e293b] rounded-xl shadow-2xl border border-[#334155] p-2 flex flex-col gap-1 w-44 mb-2 origin-bottom-right" onClick={e => e.stopPropagation()}>
+             <div className="absolute bottom-14 right-0 bg-[#1e293b] rounded-xl shadow-2xl border border-[#334155] p-2 flex flex-col gap-1 w-48 mb-2 origin-bottom-right" onClick={e => e.stopPropagation()}>
                <button onClick={(e) => {e.stopPropagation(); setModalConfig({type: 'japri'}); setShowFabMenu(false);}} className="flex items-center gap-3 px-3 py-2 hover:bg-[#334155] rounded-lg text-xs text-[#f1f5f9] font-semibold"><User size={15} className="text-[#10b981]"/> New Chat</button>
                <button onClick={(e) => {e.stopPropagation(); setModalConfig({type: 'group'}); setShowFabMenu(false);}} className="flex items-center gap-3 px-3 py-2 hover:bg-[#334155] rounded-lg text-xs text-[#f1f5f9] font-semibold"><Users size={15} className="text-[#3b82f6]"/> New Group</button>
                {isAdmin && (
-                 <button onClick={(e) => {e.stopPropagation(); setModalConfig({type: 'manageUsers'}); setShowFabMenu(false);}} className="flex items-center gap-3 px-3 py-2 hover:bg-[#334155] rounded-lg text-xs text-[#ef4444] font-semibold border-t border-[#334155]"><ShieldAlert size={15}/> Kelola Akun</button>
+                 <button onClick={(e) => {e.stopPropagation(); setModalConfig({type: 'manageUsers'}); setShowFabMenu(false);}} className="flex items-center justify-between px-3 py-2 hover:bg-[#334155] rounded-lg text-xs text-[#eab308] font-semibold border-t border-[#334155]">
+                   <span className="flex items-center gap-2.5"><ShieldAlert size={15}/> Izin & Akun</span>
+                   {pendingUsers.length > 0 && <span className="bg-[#ef4444] text-white text-[10px] px-1.5 py-0.5 rounded-full font-bold">{pendingUsers.length}</span>}
+                 </button>
                )}
              </div>
           )}
@@ -1770,8 +2019,17 @@ export default function App() {
           </div>
           <div className="flex items-center gap-1">
             {isAdmin && (
-              <button onClick={(e) => { e.stopPropagation(); setModalConfig({ type: 'manageUsers' }); }} className="p-2 rounded-xl text-[#94a3b8] hover:text-white hover:bg-[#1e293b] transition" title="Kelola Akun Sistem">
+              <button
+                onClick={(e) => { e.stopPropagation(); setModalConfig({ type: 'manageUsers' }); }}
+                className="relative p-2 rounded-xl text-[#94a3b8] hover:text-white hover:bg-[#1e293b] transition"
+                title="Permintaan Izin Masuk & Kelola Akun"
+              >
                 <Users size={16} />
+                {pendingUsers.length > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 bg-[#ef4444] text-white text-[9px] font-black rounded-full flex items-center justify-center animate-pulse shadow">
+                    {pendingUsers.length}
+                  </span>
+                )}
               </button>
             )}
             <button onClick={(e) => { e.stopPropagation(); setModalConfig({ type: 'notifSettings' }); }} className={`p-2 rounded-xl transition-colors ${notifSettings.enabled && notifPermission === 'granted' ? 'text-[#10b981] hover:bg-[#1e293b]' : 'text-[#eab308] bg-[#eab308]/10 hover:bg-[#eab308]/20'}`} title="Pengaturan Notifikasi">
@@ -1781,6 +2039,22 @@ export default function App() {
           </div>
         </div>
         
+        {/* BANNER NOTIFIKASI PERMINTAAN AKUN BARU UNTUK ADMIN */}
+        {isAdmin && pendingUsers.length > 0 && (
+          <div
+            onClick={() => setModalConfig({ type: 'manageUsers' })}
+            className="mx-3 mt-2.5 p-2.5 rounded-xl bg-[#eab308]/15 border border-[#eab308]/40 flex items-center justify-between cursor-pointer hover:bg-[#eab308]/25 transition"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Clock size={15} className="text-[#eab308] shrink-0" />
+              <p className="text-[11px] font-bold text-[#f8fafc] truncate">
+                {pendingUsers.length} akun baru minta izin masuk
+              </p>
+            </div>
+            <span className="text-[10px] font-bold text-[#eab308] underline shrink-0 ml-2">Tinjau</span>
+          </div>
+        )}
+
         <div className="p-3 bg-[#0f172a] shrink-0 border-b border-[#1e293b]">
            <div className="bg-[#1e293b] flex items-center rounded-xl px-3 py-2 border border-[#334155] focus-within:border-[#3b82f6] transition-colors">
               <Search size={16} className="text-[#64748b] shrink-0" />
@@ -1846,7 +2120,7 @@ export default function App() {
         </div>
       </div>
 
-      {/* AREA CHAT TENGAH DENGAN LOGO & BRANDING "MD CHAT" */}
+      {/* AREA CHAT TENGAH */}
       <div className={`${isMobileChatOpen && !showGroupInfo ? 'flex' : 'hidden md:flex'} flex-1 flex-col w-full h-full bg-[#020617] relative`}>
         
         {!activeGroup ? (
@@ -2055,11 +2329,11 @@ export default function App() {
 
           <div className="flex-1 overflow-y-auto bg-[#020617] hide-scroll">
             <div className="flex flex-col items-center py-6 bg-[#0f172a] mb-2 border-b border-[#1e293b]">
-              <div className="relative group cursor-pointer mb-3">
-                <img src={activeGroup.displayAvatar} alt="Avatar" className={`w-20 h-20 object-cover border-4 border-[#1e293b] shadow-xl ${activeGroup.type === 'private' ? 'rounded-full' : 'rounded-2xl'}`} />
-                {(isAdmin || activeGroup.createdBy === user.uid) && (
-                  <div onClick={() => groupPhotoInputRef.current?.click()} className="absolute inset-0 bg-black/50 rounded-2xl md:opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
-                    <Camera className="text-white" size={24} />
+              <div className="relative cursor-pointer mb-3" onClick={() => activeGroup.type === 'group' && groupPhotoInputRef.current?.click()}>
+                <img src={activeGroup.displayAvatar} alt="Avatar" className={`w-24 h-24 object-cover border-4 border-[#1e293b] shadow-xl ${activeGroup.type === 'private' ? 'rounded-full' : 'rounded-2xl'}`} />
+                {activeGroup.type === 'group' && (
+                  <div className="absolute -bottom-1 -right-1 bg-[#3b82f6] hover:bg-[#2563eb] p-2 rounded-full text-white shadow-lg border-2 border-[#0f172a] transition" title="Ganti Foto Grup">
+                    <Camera size={15} />
                   </div>
                 )}
                 <input type="file" ref={groupPhotoInputRef} onChange={handleUpdateGroupPhoto} accept="image/*" className="hidden" />
