@@ -1731,6 +1731,15 @@ export default function App() {
           2
         )
       );
+      // Sertakan Viewer HTML Offline agar hasil backup bisa dibuka langsung seperti chat sungguhan
+      const viewerHtml = buildOfflineBackupViewerHtml({
+        waktuBackup: formatReadableDate(now),
+        dibuatOleh: `${getSafeName(user)} (${user.email})`,
+        adminUid: user.uid,
+        stats,
+        rooms: roomExports.map(item => item.payload)
+      });
+      zip.file('00_BUKA_BACKUP_CHAT.html', viewerHtml);
 
       // Langkah 3: Kompres menjadi 1 file .ZIP
       setBackupModal(prev => ({
